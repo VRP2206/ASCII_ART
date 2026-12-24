@@ -1,6 +1,8 @@
 // Christmas night. Positions are in scene units (1 = the scene's height), with
 // u rightwards from the tree and v downwards from its foot.
 
+import { curve, script } from './lettering.js';
+
 const RAMP = " .,:;-=+*oxO#%@";
 const TAU = Math.PI * 2;
 const rgb = h => [(h >> 16 & 255) / 255, (h >> 8 & 255) / 255, (h & 255) / 255];
@@ -25,7 +27,7 @@ function noise(x, y = 0) {
 const SKY_TOP = rgb(0x040818), SKY_MID = rgb(0x0b1738), SKY_LOW = rgb(0x2b3264);
 const SNOW = rgb(0xdce8ff), SNOW_SHADE = rgb(0x3558b0);
 const NEEDLE_DARK = rgb(0x0a3a30), NEEDLE = rgb(0x2f9a5c), NEEDLE_TIP = rgb(0x8fe0a0);
-const GOLD = rgb(0xffcf5c), AMBER = rgb(0xffa63d), RED = rgb(0xff4038), WOOD = rgb(0x9a5f3c);
+const GOLD = rgb(0xffcf5c), AMBER = rgb(0xffa63d), CREAM = rgb(0xffedb0), HONEY = rgb(0xffb340), RED = rgb(0xff4038), WOOD = rgb(0x9a5f3c);
 const BARK = rgb(0x7a4a30), COAL = rgb(0x1a1c2c), CARROT = rgb(0xff8a30);
 const MOON = rgb(0xfff0cc), AURORA_A = rgb(0x3fe0a8), AURORA_B = rgb(0x7a6cff);
 
@@ -38,8 +40,10 @@ const LIGHT_SETS = [
 
 const TREE = { foot: -0.035, height: 0.69, width: 0.265, tiers: 7 };
 const LIGHTS = 720, TURNS = 8.5;
+const STAR = { r: 0.058, lift: 0.02 };
+const WRITE_AT = 3.7, WRITE_FOR = 4.4; // the greeting starts once the star is lit
 
-let U, cx, base, half, sky, flakes, stars, moon, smoke, horizonRow;
+let U, cx, base, half, sky, flakes, stars, moon, smoke, horizonRow, greeting;
 let lightSet = 0, litAt = 0.6, clicks = 0;
 
 const X = (g, u) => cx + u * U / g.cw;
@@ -58,9 +62,9 @@ function region(g, u0, u1, v0, v1, fn) {
 /* ---------- still parts, painted once per resize ---------- */
 
 export function layout(g) {
-  U = Math.min(g.height, g.width * 1.6);
   cx = g.cols / 2;
-  base = g.rows * (g.height > g.width ? 0.82 : 0.86);
+  base = g.rows * 0.86;
+  const words = placeGreeting(g); // decides the scale too
   half = g.width / U / 2;
   horizonRow = Y(g, -0.1);
 
@@ -68,13 +72,14 @@ export function layout(g) {
   paintHills(g);
   paintGround(g);
   if (half > 0.55) {
-    const side = Math.min(0.62, half - 0.2);
+    const side = Math.min(0.62 + Math.max(0, half - 0.89) * 0.5, half - 0.2);
     pine(g, -side - 0.2, -0.05, 0.3, 0.8);
     pine(g, side + 0.17, -0.06, 0.34, 0.85);
     pine(g, side + 0.33, -0.03, 0.26, 0.9);
     cabin(g, -side, -0.045);
     snowman(g, side - 0.12, 0.0);
   }
+  greeting = inkGreeting(g, words);
   g.save();
 
   const n = Math.round(g.cols * g.rows * 0.02);
@@ -97,7 +102,7 @@ function paintSky(g) {
       if (y < horizonRow && hash(x, y + 77) > 0.988 + k * 0.009) stars.push({ x, y, m: hash(x, y + 99), p: hash(x, y + 5) * TAU });
     }
   }
-  moon = { u: Math.min(half * 0.66, 0.58), v: (g.rows * 0.17 - base) * g.ch / U, r: half < 0.55 ? 0.055 : 0.072 };
+  moon = { u: Math.min(half * 0.66, 0.58), v: -0.69, r: half < 0.55 ? 0.055 : 0.072 };
   region(g, moon.u - moon.r, moon.u + moon.r, moon.v - moon.r, moon.v + moon.r, (u, v, x, y) => {
     const dx = (u - moon.u) / moon.r, dy = (v - moon.v) / moon.r, d = dx * dx + dy * dy;
     if (d > 1) return;
@@ -172,7 +177,7 @@ function cabin(g, u0, foot) {
   const w = 0.155, wall = 0.115, roof = 0.115, eave = 0.03;
   const top = foot - wall;
   // Chimney goes behind the roof.
-  const ch = { u: u0 + 0.08, top: top - roof - 0.035 };
+  const ch = { u: u0 - 0.08, top: top - roof - 0.035 };
   region(g, ch.u - 0.017, ch.u + 0.017, ch.top, top - 0.02, (u, v, x, y) => {
     const cap = v < ch.top + 0.016;
     g.set(x, y, cap ? '@' : (x + y) % 2 ? '#' : '=', cap ? SNOW : rgb(0xa8574a), cap ? 0.95 : 0.7, 0.45);
@@ -247,6 +252,92 @@ function snowman(g, u0, foot) {
   }
 }
 
+/* ---------- the greeting ---------- */
+
+// Pen strokes in pixels, in writing order, then a flourish. Wide windows get a
+// word on each side of the tree; tall ones have no room there, so the words
+// stack above the star.
+function placeGreeting(g) {
+  const words = [script('Merry'), script('Christmas')], [merry, christmas] = words;
+  const span = christmas.right - christmas.left;
+  const mid = cx * g.cw, foot = base * g.ch;
+  const starTop = TREE.height - TREE.foot + STAR.lift + STAR.r;
+  const put = (word, unit, x, y) => word.strokes.map(s => s.map(([px, py]) => [x + px * unit, y - py * unit]));
+
+  if (g.width > g.height * 1.15) {
+    const gap = 0.125, line = foot - 0.43 * g.height;
+    U = g.height;
+    const unit = Math.min(0.1, (g.width / U / 2 - 0.03 - gap) / span) * U;
+    const left = put(merry, unit, mid - gap * U - merry.right * unit, line);
+    const right = put(christmas, unit, mid + gap * U - christmas.left * unit, line);
+    // The tail of the y sweeps on behind the tree and out under the second word.
+    const [tx, ty] = left.at(-1).at(-1), end = mid + gap * U + span * unit;
+    const at = (x, y) => [x, line + y * unit];
+    const flourish = curve([[tx, ty], at(tx + unit * 0.75, 0.3), at(mid, 0.62), at(mix(mid, end, 0.34), 0.92), at(mix(mid, end, 0.66), 0.62), at(mix(mid, end, 0.88), 0.36), at(end, 0.52)]);
+    return { strokes: [...left, ...right], flourish, unit, tops: [line - 2 * unit] };
+  }
+  const unit = Math.min(g.width * 0.92 / span, g.height * 0.054), margin = g.height * 0.025;
+  U = Math.min(g.width * 1.6, (foot - margin - unit * 5.2) / starTop);
+  const first = (foot - starTop * U - unit * 5) / 2 + unit * 2, second = first + unit * 2.4;
+  const centre = word => mid - (word.left + word.right) / 2 * unit;
+  const reach = span * unit / 2;
+  // A swag that dips behind the star.
+  const flourish = curve([[-0.94, 0.3], [-0.5, 0.92], [0, 1.3], [0.5, 0.92], [0.94, 0.3]].map(([x, y]) => [mid + reach * x, second + unit * y]));
+  return {
+    strokes: [...put(merry, unit, centre(merry), first), ...put(christmas, unit, centre(christmas), second)],
+    flourish, unit, tops: [first - 2 * unit, second - 2 * unit],
+  };
+}
+
+// Work out which cells the pen covers, how fully, and when it reaches them.
+function inkGreeting(g, { strokes, flourish, unit, tops }) {
+  const { cw, ch, cols, rows } = g, found = new Map(), track = [];
+  const thin = Math.max(unit * 0.1, ch * 0.6), thick = Math.max(unit * 0.21, cw * 1.7);
+  let s = 0, last;
+  for (const points of [...strokes, flourish]) {
+    if (last) s += Math.hypot(points[0][0] - last[0], points[0][1] - last[1]) * 0.3;
+    for (let n = 1; n < points.length; n++) {
+      const [ax, ay] = points[n - 1], [bx, by] = points[n], dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy);
+      // Heavier on downstrokes; a dot is a single press; the flourish swells and tapers.
+      const press = points === flourish ? 0.7 * Math.sin(n / points.length * Math.PI) - 0.2 : Math.max(0, dy / len);
+      const r = (len ? mix(thin, thick, press) : thick * 1.15) / 2, pad = r + ch;
+      track.push([s, ax, ay]);
+      const x0 = Math.max(0, Math.floor((Math.min(ax, bx) - pad) / cw)), x1 = Math.min(cols - 1, Math.floor((Math.max(ax, bx) + pad) / cw));
+      const y0 = Math.max(0, Math.floor((Math.min(ay, by) - pad) / ch)), y1 = Math.min(rows - 1, Math.floor((Math.max(ay, by) + pad) / ch));
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const i = y * cols + x;
+        if (!sky[i]) continue;
+        const px = (x + 0.5) * cw, py = (y + 0.5) * ch;
+        const k = len ? clamp(((px - ax) * dx + (py - ay) * dy) / (len * len)) : 0;
+        const ex = px - ax - dx * k, ey = py - ay - dy * k, d = Math.hypot(ex, ey);
+        const soft = d ? (Math.abs(ex) * cw + Math.abs(ey) * ch) / d : cw;
+        const cover = clamp(0.5 + (r - d) / soft);
+        if (!cover && d > pad) continue;
+        const old = found.get(i), at = s + len * k;
+        if (old && old.cover >= cover) { if (cover > 0.3) old.s = Math.min(old.s, at); continue; }
+        found.set(i, { i, x: px, y: py, cover, s: old && old.cover > 0.3 ? Math.min(old.s, at) : at, ey, slope: Math.atan2(-dy, dx) });
+      }
+      s += len;
+      last = points[n];
+      track.push([s, bx, by]);
+    }
+  }
+  const cells = [...found.values()].map(c => {
+    const top = tops.findLast(v => c.y > v - unit * 0.1) ?? tops[0];
+    return { i: c.i, x: c.x, s: c.s, cover: c.cover < 0.18 ? 0 : c.cover, char: penChar(c, ch).charCodeAt(0),
+      color: mix3(CREAM, HONEY, smooth(0.15, 1, (c.y - top) / (unit * 2))) };
+  });
+  return { cells, track, length: s };
+}
+
+function penChar({ i, cover, slope, ey }, ch) {
+  if (cover > 0.8) return '#%@&'[Math.floor(hash(i, 12) * 4)];
+  const a = (slope + TAU) % Math.PI * 360 / TAU;
+  if (a > 82 && a < 98) return '|';
+  if (a > 32 && a < 148) return a < 90 ? '/' : '\\';
+  return ey > ch * 0.2 ? '"' : ey < -ch * 0.2 ? '_' : '=';
+}
+
 /* ---------- moving parts ---------- */
 
 export function draw(g, t, dt, pointer) {
@@ -264,6 +355,7 @@ export function draw(g, t, dt, pointer) {
     g.over(s.x, s.y, s.m > 0.93 ? '*' : s.m > 0.75 ? '+' : '.', [0.85, 0.92, 1], k);
     if (s.m > 0.93) g.emit(s.x, s.y, [0.6, 0.75, 1], k * 0.35);
   }
+  greet(g, t);
   sleigh(g, t);
   if (half > 0.55) chimneySmoke(g, t);
   snow(g, t, dt, pointer, false);
@@ -298,6 +390,35 @@ const SLEIGH = ['  _ @<    ', ' (#)W\\__/ ', ' \\_____/  ', "`--'--'-' "];
 const DEER = [['   \\|/', ',---o\'', '/\\ /\\ '], ['   \\|/', ',---o\'', '|\\ |\\ ']];
 const SLEIGH_COLORS = { '@': rgb(0xffd2b0), '<': RED, W: RED, '#': rgb(0xd8a05a), '(': rgb(0xd8a05a), ')': rgb(0xd8a05a) };
 
+// Written in light behind the tree, white-hot at the pen and cooling to gold.
+function greet(g, t) {
+  if (t < WRITE_AT) return;
+  const { cells, track, length } = greeting, a = (t - WRITE_AT) / WRITE_FOR;
+  const pen = length * mix(clamp(a), smooth(0, 1, a), 0.5) + (a > 1 ? (a - 1) * length : 0);
+  const gleam = ((t - WRITE_AT - WRITE_FOR) % 12) / 2.6 * (g.width + 400) - 200;
+  for (const c of cells) {
+    const since = pen - c.s;
+    if (since < 0) continue;
+    if (!c.cover) { g.char[c.i] = 32; continue; }
+    const hot = Math.exp(-since / 150), shine = Math.exp(-(((c.x - gleam) / 60) ** 2));
+    const white = Math.min(1, hot + shine * 0.6), j = c.i * 3, k = 0.45 + 0.55 * c.cover;
+    g.char[c.i] = c.char;
+    for (let n = 0; n < 3; n++) {
+      const v = mix(c.color[n], 1, white);
+      g.fg[j + n] = v * k;
+      g.bg[j + n] = mix(g.bg[j + n], v * 0.6, c.cover);
+      g.em[j + n] += GOLD[n] * c.cover * (0.065 + hot * 0.25 + shine * 0.07);
+    }
+  }
+  if (a >= 1) return;
+  const [, px, py] = track.find(p => p[0] >= pen) ?? track.at(-1);
+  g.emit(px / g.cw, py / g.ch, GOLD, 2.5);
+  for (let i = 0; i < 12; i++) {
+    const ang = hash(i, Math.floor(t * 14)) * TAU, d = hash(i + 40, Math.floor(t * 14)) * 26;
+    g.over((px + Math.cos(ang) * d) / g.cw, (py + Math.sin(ang) * d) / g.ch, '*+.'[i % 3], [1, 0.95, 0.75], 1.1 - d / 40);
+  }
+}
+
 // A pass every 45 seconds, crossing in front of the moon.
 function sleigh(g, t) {
   const p = ((t - 9 + 4500) % 45) / 13;
@@ -327,7 +448,7 @@ function sleigh(g, t) {
 function chimneySmoke(g, t) {
   for (let i = 0; i < 34; i++) {
     const a = (t * 0.07 + i / 34) % 1;
-    const u = smoke.u + a * a * 0.12 + Math.sin(a * 9 + i * 2.4 + t * 0.3) * 0.022 * a;
+    const u = smoke.u - a * a * 0.1 + Math.sin(a * 9 + i * 2.4 + t * 0.3) * 0.022 * a;
     const v = smoke.v - 0.008 - a * 0.26;
     const s = 0.004 + a * 0.02;
     const k = (1 - a) * smooth(0, 0.06, a) * 0.6;
@@ -440,7 +561,7 @@ function tree(g, t) {
 }
 
 function star(g, t, tip, on) {
-  const R = 0.058, v0 = tip - 0.02, pulse = 0.88 + 0.12 * Math.sin(t * 1.7);
+  const R = STAR.r, v0 = tip - STAR.lift, pulse = 0.88 + 0.12 * Math.sin(t * 1.7);
   if (on > 0) for (let a = 0; a < 8; a++) {
     const ang = a * TAU / 8, long = a % 2 ? 0.075 : 0.115 + 0.015 * Math.sin(t * 2 + a);
     for (let d = R * 0.9; d < long; d += 0.006) {

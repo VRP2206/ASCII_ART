@@ -14,7 +14,7 @@ export class Grid {
     this.bg = new Float32Array(n * 3);   // cell backing colour
     this.em = new Float32Array(n * 3);   // emitted light, blurred into glow
   }
-  // Opaque cell: glyph plus a backing tint of the same colour.
+  // Opaque cell: glyph plus a backing tint of the same colour. Hides light behind it.
   set(x, y, c, col, k = 1, back = 0.35) {
     x |= 0; y |= 0;
     if (x < 0 || y < 0 || x >= this.cols || y >= this.rows) return;
@@ -23,6 +23,7 @@ export class Grid {
     for (let n = 0; n < 3; n++) {
       this.fg[j + n] = col[n] * k;
       this.bg[j + n] = col[n] * k * back;
+      this.em[j + n] = 0;
     }
   }
   // Glyph only: keeps whatever is behind it.
@@ -213,7 +214,8 @@ export function run(canvas, scene) {
     if (!w || !h) return;
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
-    const ch = Math.max(8, Math.sqrt(w * h / TARGET_CELLS / 0.55));
+    // Small enough for detail, but never too few device pixels to read a glyph.
+    const ch = Math.max(6.5, 9 / dpr, Math.sqrt(w * h / TARGET_CELLS / 0.55));
     const dch = Math.round(ch * dpr), dcw = Math.max(1, Math.round(ch * 0.55 * dpr));
     g.resize(Math.ceil(canvas.width / dcw), Math.ceil(canvas.height / dch), dcw / dpr, dch / dpr);
     g.width = w; g.height = h;
