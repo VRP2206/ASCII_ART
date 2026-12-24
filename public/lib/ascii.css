@@ -1,0 +1,3 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #050a1e; color: #c9d8f5; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; -webkit-tap-highlight-color: transparent; }
+.notice, noscript { position: fixed; inset: 0; display: grid; place-content: center; padding: 2rem; text-align: center; font: 1rem/1.5 ui-monospace, Consolas, monospace; }
